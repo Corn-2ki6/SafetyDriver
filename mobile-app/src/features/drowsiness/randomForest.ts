@@ -22,10 +22,9 @@ export type RandomForestPrediction = {
   confidence: number;
 };
 
-const trainedModel: RandomForestModel = require('./randomForestModel.generated.json');
-
 export function predictDriverState(ear: number | null, mar: number | null, pitchDev: number | null) {
   if (ear === null || mar === null || pitchDev === null) return null;
+  const trainedModel: RandomForestModel = require('./randomForestModel.generated.json');
   return predictRandomForest(trainedModel, [ear, mar, pitchDev]);
 }
 
