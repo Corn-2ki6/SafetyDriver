@@ -1,15 +1,11 @@
 import React from 'react';
-import { Platform } from 'react-native';
+import type { AppLifecycleState } from '../../App';
+import type { CameraFrameEvent } from '../../modules/safetydriver-camera/src';
 import { colors } from '../theme';
+import type { Metrics } from '../types';
 import { CameraPreview } from './CameraPreview';
-import { isSafetyDriverCameraAvailable } from '../../modules/safetydriver-camera/src';
 
-/**
- * Centralised camera preview used by the whole app.
- * Rendered once in App.tsx and stays mounted while the app is in a
- * monitoring‑or‑alert lifecycle state. All props are derived from the
- * current App state so that the preview behaves exactly as before.
- */
+/** Derives preview props from the monitoring lifecycle. */
 export function CameraContainer({
   state,
   faceFound,
@@ -18,12 +14,12 @@ export function CameraContainer({
   onCameraError,
   onCameraFrame,
 }: {
-  state: string;
+  state: AppLifecycleState;
   faceFound: boolean | null;
-  metrics: any;
+  metrics: Metrics;
   onCameraReady: () => void;
   onCameraError: (msg: string) => void;
-  onCameraFrame: (e: any) => void;
+  onCameraFrame: (frame: CameraFrameEvent) => void;
 }) {
   // Determine preview appearance based on app lifecycle
   const previewHeight = state === 'alert' ? 200 : 300;
@@ -41,14 +37,8 @@ export function CameraContainer({
       : faceFound === false
       ? 'guide'
       : undefined;
-  const cameraActive = state === 'monitoring' || state === 'alert' || state === 'noFace';
-  const cameraReady = state !== 'starting';
-
-  // For Android we only render when the native module reports availability.
-  if (Platform.OS === 'android' && !isSafetyDriverCameraAvailable) {
-    // The preview component itself will invoke onCameraError if needed.
-    return null;
-  }
+  const cameraActive =
+    state === 'starting' || state === 'monitoring' || state === 'alert' || state === 'noFace';
 
   return (
     <CameraPreview
@@ -57,7 +47,6 @@ export function CameraContainer({
       overlay={overlay}
       fps={metrics.fps}
       cameraActive={cameraActive}
-      cameraReady={cameraReady}
       onCameraReady={onCameraReady}
       onCameraError={onCameraError}
       onCameraFrame={onCameraFrame}
