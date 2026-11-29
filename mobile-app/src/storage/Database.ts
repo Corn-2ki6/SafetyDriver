@@ -1,6 +1,7 @@
 
 import * as SQLite from 'expo-sqlite';
 import type { AlertKind } from '../types';
+import { migrateLegacyAlertHistory } from './migrateLegacyAlertHistory';
 
 const DATABASE_NAME = 'safetydriver.db';
 
@@ -49,8 +50,13 @@ export function getDatabase(): Promise<Database> {
 
           CREATE INDEX IF NOT EXISTS idx_alert_time
           ON alert_event(occurred_at);
+
+          CREATE TABLE IF NOT EXISTS app_migration (
+            name TEXT PRIMARY KEY NOT NULL
+          );
         `);
 
+        await migrateLegacyAlertHistory(db);
         console.log('SQLite: Database initialized successfully');
         return db;
       })
