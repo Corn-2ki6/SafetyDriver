@@ -1,31 +1,35 @@
-# Drowsiness Random Forest
+# SafetyDriver Random Forest
 
-This offline training pipeline adapts the reference repository's supervised
-Random Forest workflow to the features SafetyDriver actually measures:
-`ear`, `mar`, `eyesClosedSec`, and `yawnSec`. It trains 200 balanced trees,
-holds out 20% for a classification report, evaluates five-fold cross-validation
-on the training portion, and saves a confusion matrix and feature importance
-plot.
+The CSV uses the Detectiondriver schema:
 
-## Prepare manually labeled data
+```csv
+ear,mar,pitch_dev,label
+```
 
-Create `data/training_data.csv` using `data/training_data.csv.example` as the
-header and format. The only supported labels are `awake` and `drowsy`. Label
-observations independently; do not generate labels from SafetyDriver's
-existing rules. Each feature must be a finite, nonnegative number. At least
-seven examples of each class are required; more and varied observations are
-strongly recommended. Do not include video, identity, or other personal data.
-The local training CSV and generated model/plots are git-ignored; share only
-anonymized numeric samples that are safe to publish.
+The frame labels are `AWAKE`, `EYE_CLOSED`, `YAWNING`, and `HEAD_DROP`.
+Use the [Detectiondriver training CSV](https://github.com/Tranminhkhoi2912/Detectiondriver/blob/main/data/training_data.csv)
+as a reference or put a local copy at `data/training_data.csv`. The CSV and model outputs are ignored by Git.
 
-`eyesClosedSec` and `yawnSec` are durations from continuous observations. For
-rows where a duration has not started, record `0` rather than leaving it blank.
-The model does not predict when face/feature measurements are missing; the app
-uses its existing rule-based logic in that case.
+## Add a labeled clip
+
+Record with consent while stationary. For each clip, keep the first second neutral and face the camera. Then record a single behavior and trim the clip before the next behavior. Keep source clips and intermediate landmarks local. Label clips by observation.
+
+From `python-prototype/vision` with the [vision prototype](../vision/README.md) configured:
+
+```powershell
+python run.py --video "D:\local-clips\eye-closed.mp4" --jsonl ../ml/data/clip.jsonl
+python ../ml/collect_samples.py ../ml/data/clip.jsonl --label EYE_CLOSED --start-ms 2000
+```
+
+Set `--start-ms` to the start of the labeled behavior. The collector calculates
+`pitch_dev` as the absolute difference in degrees from the mean pitch in the
+first second, skips incomplete frames, and appends one sample at most every
+250 ms. Confirm that older data uses equivalent feature calculations before
+mixing sources. Import each clip once.
 
 ## Train
 
-From `mobile-app` in PowerShell:
+From `mobile-app`, with CPython 3.12:
 
 ```powershell
 py -3.12 -m venv .venv-ml
@@ -33,14 +37,19 @@ py -3.12 -m venv .venv-ml
 .\.venv-ml\Scripts\python.exe python-prototype\ml\train_model.py
 ```
 
-Outputs:
+Training filters exact feature duplicates and excludes feature combinations
+with conflicting labels. It uses a stratified 80/20 row split and reports
+per-class metrics and a confusion matrix. Adjacent frames may come from the
+same recording, so these scores measure performance on held-out rows only.
+Use a separately collected dataset to evaluate generalization.
 
-- `python-prototype/ml/models/drowsiness_classifier.pkl` for Python inspection
-- `python-prototype/ml/models/drowsiness_classifier.generated.json` for the
-  exported forest data
-- `python-prototype/ml/models/confusion_matrix.png`
-- `python-prototype/ml/models/feature_importance.png`
+Pass `--extra-train data/samples/clip.csv` once per supplemental CSV to keep
+those clips in training and preserve the original row holdout. Use
+`--output-dir models/with-video-samples` to keep the previous export available.
 
-Python and `.pkl` are not loaded by React Native. The JSON export contains the
-tree structure for an app integration to consume. This training workflow does
-not include a real trained dataset or validate a driver-safety system.
+Outputs under `models/` include the classifier pickle, forest JSON,
+confusion matrix and feature-importance chart. To test a new candidate on
+Android, copy the exported JSON to
+`src/features/drowsiness/randomForestModel.generated.json` relative to
+`mobile-app`. SafetyDriver shows this model's prediction after head-pose
+calibration. The existing rules continue to control alerts.

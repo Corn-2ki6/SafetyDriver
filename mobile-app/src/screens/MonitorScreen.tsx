@@ -12,6 +12,7 @@ type Props = {
   starting: boolean;
   elapsedSec: number;
   metrics: Metrics;
+  modelPrediction: string | null;
   settings: Settings;
   onStop: () => void;
   onPreviewPress?: () => void;
@@ -26,6 +27,7 @@ export function MonitorScreen({
   starting,
   elapsedSec,
   metrics,
+  modelPrediction,
   settings,
   onStop,
   onPreviewPress,
@@ -172,6 +174,9 @@ export function MonitorScreen({
         </>
       )}
 
+      {Platform.OS === 'android' && (
+        <Text style={type.caption}>AI thử nghiệm: {modelPrediction ?? 'Chờ dữ liệu khuôn mặt và hiệu chỉnh góc đầu'}</Text>
+      )}
       <Button label="Dừng giám sát" icon={Square} fillIcon variant="danger" onPress={onStop} />
     </Screen>
   );

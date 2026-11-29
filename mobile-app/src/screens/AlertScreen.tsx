@@ -14,6 +14,7 @@ const AUTO_DISMISS_SEC = 3;
 
 type Props = {
   metrics: Metrics;
+  modelPrediction: string | null;
   settings: Settings;
   alertDetail: string;
   audioPlaying: boolean;
@@ -27,6 +28,7 @@ type Props = {
 /** 04 · Cảnh báo buồn ngủ. Full screen, no tab bar. */
 export function AlertScreen({
   metrics,
+  modelPrediction,
   settings,
   alertDetail,
   audioPlaying,
@@ -109,6 +111,7 @@ export function AlertScreen({
         </Card>
 
         <View style={{ flex: 1 }} />
+        <Text style={type.caption}>AI thử nghiệm: {modelPrediction ?? 'Chờ dữ liệu khuôn mặt và hiệu chỉnh góc đầu'}</Text>
         <Button label="Dừng giám sát" icon={Square} fillIcon variant="danger" onPress={onStop} />
       </View>
       <Animated.View pointerEvents="none" style={[styles.border, { opacity: flash }]} />

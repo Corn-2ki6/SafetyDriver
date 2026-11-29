@@ -138,7 +138,7 @@ test('Alert is accepted after cooldown', () => {
 
 // Synthetic geometric landmarks and pose matrices: these test the code path,
 // not detection accuracy on real drivers or the physical pitch direction.
-function createFrame(timestampMs, pitchDeg = 0, status = 'FACE_DETECTED') {
+function createFrame(timestampMs, modelPitchDeg = 0, status = 'FACE_DETECTED') {
   if (status === 'NO_FACE') {
     return {
       schemaVersion: 1, timestampMs, width: 640, height: 480,
@@ -157,7 +157,7 @@ function createFrame(timestampMs, pitchDeg = 0, status = 'FACE_DETECTED') {
   }
   [[61, 200, 300], [13, 250, 290], [291, 300, 300], [14, 250, 310]]
     .forEach(([id, x, y]) => point(id, x, y));
-  const a = pitchDeg * Math.PI / 180;
+  const a = modelPitchDeg * Math.PI / 180;
   const cos = Math.cos(a), sin = Math.sin(a);
   return {
     schemaVersion: 1, timestampMs, width: 640, height: 480,
@@ -183,14 +183,15 @@ test('Head pose is shown as measured pitch; neutral frames do not alert', () => 
   assert.equal(output.result.alertKind, undefined);
 });
 
-test('Sustained negative pitch deviation after calibration yields headNod', () => {
+test('Sustained downward movement lowers displayed pitch and yields headNod', () => {
   const tracker = new DrowsinessTracker();
   calibrate(tracker);
   let result;
   for (const t of [1000, 1200, 1400, 1600, 1800]) {
-    result = tracker.update(createFrame(t, -25), defaultSettings);
+    result = tracker.update(createFrame(t, 25), defaultSettings);
   }
   assert.ok(Math.abs(result.metrics.pitchDeg + 25) < 1e-9);
+  assert.ok(Math.abs(result.pitchDev - 25) < 1e-9);
   assert.equal(result.result.status, 'drowsy');
   assert.equal(result.result.alertKind, 'headNod');
   assert.ok(result.result.reasons.some(r => r.includes('gục đầu')));
@@ -200,13 +201,13 @@ test('Upward pitch and short downward movements do not generate headNod', () => 
   const up = new DrowsinessTracker();
   calibrate(up);
   for (const t of [1000, 1200, 1400, 1600, 1800]) {
-    const o = up.update(createFrame(t, 25), defaultSettings);
+    const o = up.update(createFrame(t, -25), defaultSettings);
     assert.notEqual(o.result.alertKind, 'headNod');
   }
   const short = new DrowsinessTracker();
   calibrate(short);
   for (const t of [1000, 1200, 1400]) {
-    assert.notEqual(short.update(createFrame(t, -25), defaultSettings).result.alertKind, 'headNod');
+    assert.notEqual(short.update(createFrame(t, 25), defaultSettings).result.alertKind, 'headNod');
   }
   assert.notEqual(short.update(createFrame(1600, 0), defaultSettings).result.alertKind, 'headNod');
 });
@@ -225,10 +226,10 @@ test('No-face and a long frame gap reset head pose calibration', () => {
   const tracker = new DrowsinessTracker();
   calibrate(tracker);
   assert.equal(tracker.update(createFrame(1000, 0, 'NO_FACE'), defaultSettings).result.status, 'noFace');
-  assert.notEqual(tracker.update(createFrame(1200, -30), defaultSettings).result.alertKind, 'headNod');
+  assert.notEqual(tracker.update(createFrame(1200, 30), defaultSettings).result.alertKind, 'headNod');
   const gap = new DrowsinessTracker();
   calibrate(gap);
-  assert.notEqual(gap.update(createFrame(2000, -30), defaultSettings).result.alertKind, 'headNod');
+  assert.notEqual(gap.update(createFrame(2000, 30), defaultSettings).result.alertKind, 'headNod');
 });
 
 test('Drowsiness kind prioritizes prolonged eye closure over nod and yawn', () => {

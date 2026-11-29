@@ -135,10 +135,12 @@ export function evaluateDrowsiness(
 
 export type DrowsinessFrameResult = {
     metrics: Metrics;
+    pitchDev: number | null;
     result: DrowsinessResult;
 };
 
 const MAX_CONTIGUOUS_FRAME_GAP_MS = 500;
+const FPS_WINDOW_MS = 1000;
 // Provisional head-nod rules: measure movement relative to a neutral
 // baseline, not absolute model pitch. Verify the sign on a real Android phone.
 const NEUTRAL_CALIBRATION_MS = 800;
@@ -159,6 +161,7 @@ function emptyMetrics(noFaceSec: number | null = null): Metrics {
 
 export class DrowsinessTracker {
     private previousTimestampMs: number | null = null;
+    private analysisTimestamps: number[] = [];
     private closedSinceMs: number | null = null;
     private openSinceMs: number | null = null;
     private noFaceSinceMs: number | null = null;
@@ -184,17 +187,24 @@ export class DrowsinessTracker {
         }
         if (gapMs > MAX_CONTIGUOUS_FRAME_GAP_MS) {
             this.resetIntervals();
+            this.analysisTimestamps = [];
         }
         this.previousTimestampMs = timestampMs;
+        const timestamps = this.analysisTimestamps;
+        timestamps.push(timestampMs);
+        while (timestamps[0] < timestampMs - FPS_WINDOW_MS) timestamps.shift();
+        const spanMs = timestampMs - timestamps[0];
+        const fps = spanMs > 0 ? (timestamps.length - 1) * 1000 / spanMs : null;
 
         if (frame.status === 'NO_FACE') {
             this.closedSinceMs = null;
             this.openSinceMs = null;
             this.resetHeadPose();
             this.noFaceSinceMs ??= timestampMs;
-            const metrics = emptyMetrics((timestampMs - this.noFaceSinceMs) / 1000);
+            const metrics = { ...emptyMetrics((timestampMs - this.noFaceSinceMs) / 1000), fps };
             return {
                 metrics,
+                pitchDev: null,
                 result: evaluateDrowsiness({ faceFound: false, metrics, settings }),
             };
         }
@@ -204,12 +214,15 @@ export class DrowsinessTracker {
             this.closedSinceMs = null;
             this.openSinceMs = null;
             this.resetHeadPose();
-            return this.unknownResult();
+            return this.unknownResult(fps);
         }
 
-        const { ear, mar, pitchDeg } = extractFeatures(
+        const { ear, mar, pitchDeg: modelPitchDeg } = extractFeatures(
             frame.landmarks, frame.width, frame.height, frame.poseMatrix ?? null,
         );
+        // MediaPipe Rx increases when the head tilts down. The app displays
+        // downward tilt as decreasing pitch and uses that sign for alerts.
+        const pitchDeg = modelPitchDeg === null ? null : 0 - modelPitchDeg;
 
         // No pose => display missing and reset the nod timer; keep valid EAR/MAR.
         // The neutral calibration assumes the driver looks forward at session start.
@@ -227,8 +240,6 @@ export class DrowsinessTracker {
                 this.neutralPitchDeg = this.neutralPitchSum / this.neutralSampleCount;
             }
         } else {
-            // Negative Rx deviation is treated as downward for this model
-            // convention. Confirm experimentally and flip sign if required.
             const downwardDelta = this.neutralPitchDeg - pitchDeg;
             if (downwardDelta >= HEAD_DOWN_DELTA_DEG) {
                 this.headDownSinceMs ??= timestampMs;
@@ -260,19 +271,23 @@ export class DrowsinessTracker {
             ear,
             mar,
             pitchDeg,
-            fps: gapMs > 0 ? 1000 / gapMs : null,
+            fps,
             eyesClosedSec,
             eyesOpenSec,
             noFaceSec: null,
         };
         return {
             metrics,
+            pitchDev: pitchDeg === null || this.neutralPitchDeg === null
+                ? null
+                : Math.abs(pitchDeg - this.neutralPitchDeg),
             result: evaluateDrowsiness({ faceFound: true, metrics, settings, headNodDetected }),
         };
     }
 
     reset(): void {
         this.previousTimestampMs = null;
+        this.analysisTimestamps = [];
         this.resetIntervals();
     }
 
@@ -291,10 +306,11 @@ export class DrowsinessTracker {
         this.headDownSinceMs = null;
     }
 
-    private unknownResult(): DrowsinessFrameResult {
-        const metrics = emptyMetrics();
+    private unknownResult(fps: number | null = null): DrowsinessFrameResult {
+        const metrics = { ...emptyMetrics(), fps };
         return {
             metrics,
+            pitchDev: null,
             result: {
                 status: 'unknown',
                 reasons: ['Không đủ dữ liệu hợp lệ để đánh giá'],

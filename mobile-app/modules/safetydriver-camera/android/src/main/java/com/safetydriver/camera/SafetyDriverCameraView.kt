@@ -32,6 +32,9 @@ class SafetyDriverCameraView(
   context: Context,
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
+  // PreviewView must lay out the native surface it creates after CameraX binds.
+  override val shouldUseAndroidLayout = true
+
   private val mainHandler = Handler(Looper.getMainLooper())
   private val cameraExecutor = Executors.newSingleThreadExecutor()
   private val modelExecutor = Executors.newSingleThreadExecutor()

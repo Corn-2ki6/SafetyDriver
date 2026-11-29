@@ -23,6 +23,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AlertSys } from './src/features/alerts/AlertSys';
 import { startAlertTone, stopAlertTone } from './src/features/alerts/AlertAudio';
 import { DrowsinessTracker } from './src/features/drowsiness/DrowsinessState';
+import { predictDriverState } from './src/features/drowsiness/randomForest';
 import { parseVisionFrame } from './src/features/vision';
 import type { CameraFrameEvent } from './modules/safetydriver-camera/src';
 import {
@@ -70,6 +71,7 @@ export default function App() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMessage, setErrorMessage] = useState('Không thể khởi động camera.');
   const [metrics, setMetrics] = useState<Metrics>(EMPTY_METRICS);
+  const [modelPrediction, setModelPrediction] = useState<string | null>(null);
   const [faceFound, setFaceFound] = useState<boolean | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
@@ -176,6 +178,7 @@ export default function App() {
 
     drowsinessTracker.reset();
     setMetrics(EMPTY_METRICS);
+    setModelPrediction(null);
     setFaceFound(null);
     setAlertInfo(null);
     setErrorMessage('');
@@ -202,6 +205,7 @@ export default function App() {
     drowsinessTracker.reset();
     setElapsedSec(0);
     setMetrics(EMPTY_METRICS);
+    setModelPrediction(null);
     setFaceFound(null);
     setAlertInfo(null);
     setState('idle');
@@ -214,7 +218,9 @@ export default function App() {
       return;
     }
 
-    const { metrics: nextMetrics, result } = drowsinessTracker.update(frame, settings);
+    const { metrics: nextMetrics, result, pitchDev } = drowsinessTracker.update(frame, settings);
+    const prediction = predictDriverState(nextMetrics.ear, nextMetrics.mar, pitchDev);
+    setModelPrediction(prediction ? `${prediction.label} · ${Math.round(prediction.confidence * 100)}%` : null);
     setMetrics(nextMetrics);
     setFaceFound(
       frame.status === 'FACE_DETECTED'
@@ -272,6 +278,7 @@ export default function App() {
         {alerting ? (
           <AlertScreen
             metrics={metrics}
+            modelPrediction={modelPrediction}
             settings={settings}
             alertDetail={alertInfo?.detail ?? 'Dấu hiệu cần chú ý được phát hiện.'}
             audioPlaying={audioPlaying}
@@ -295,6 +302,7 @@ export default function App() {
           />
         ) : (
           <MonitorScreen
+            modelPrediction={modelPrediction}
             faceFound={state === 'starting' ? null : faceFound}
             starting={state === 'starting'}
             elapsedSec={elapsedSec}

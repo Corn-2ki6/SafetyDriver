@@ -174,7 +174,7 @@ export function CameraPreview({
             dot={cameraActive ? colors.success : colors.warning}
             style={styles.topLeft}
           />
-          <Chip label={fps == null ? '— FPS' : `${Math.round(fps)} FPS`} style={styles.topRight} />
+          <Chip label={`Phân tích · ${fps == null ? '—' : Math.round(fps)} FPS`} style={styles.topRight} />
         </>
       ) : null}
       {children}
