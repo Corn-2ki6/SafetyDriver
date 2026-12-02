@@ -47,7 +47,7 @@ test('Normal measurements return awake', () => {
 test('Long eye closure returns drowsy', () => {
   const result = evaluateDrowsiness({
     faceFound: true,
-    metrics: { ...normalMetrics, eyesClosedSec: 2.5 },
+    metrics: { ...normalMetrics, ear: 0.1, eyesClosedSec: 2.5 },
     settings: defaultSettings,
   });
 
@@ -55,14 +55,16 @@ test('Long eye closure returns drowsy', () => {
 });
 
 // Test 3: High MAR
-test('MAR above threshold returns drowsy', () => {
+test('Sustained MAR above threshold returns a yawn alert', () => {
   const result = evaluateDrowsiness({
     faceFound: true,
     metrics: { ...normalMetrics, mar: 0.7 },
     settings: defaultSettings,
+    yawnDetected: true,
   });
 
   assert.equal(result.status, 'drowsy');
+  assert.equal(result.alertKind, 'yawn');
 });
 
 // Test 4: Face not found
@@ -138,7 +140,7 @@ test('Alert is accepted after cooldown', () => {
 
 // Synthetic geometric landmarks and pose matrices: these test the code path,
 // not detection accuracy on real drivers or the physical pitch direction.
-function createFrame(timestampMs, modelPitchDeg = 0, status = 'FACE_DETECTED') {
+function createFrame(timestampMs, modelPitchDeg = 0, status = 'FACE_DETECTED', ear = 0.3, mar = 0.2) {
   if (status === 'NO_FACE') {
     return {
       schemaVersion: 1, timestampMs, width: 640, height: 480,
@@ -152,10 +154,11 @@ function createFrame(timestampMs, modelPitchDeg = 0, status = 'FACE_DETECTED') {
     [[362, 385, 387, 263, 373, 380], 300],
     [[33, 160, 158, 133, 153, 144], 100],
   ]) {
-    [[0, 150], [10, 144], [30, 144], [40, 150], [30, 156], [10, 156]]
+    [[0, 150], [10, 150 - 20 * ear], [30, 150 - 20 * ear], [40, 150],
+      [30, 150 + 20 * ear], [10, 150 + 20 * ear]]
       .forEach(([dx, y], i) => point(ids[i], left + dx, y));
   }
-  [[61, 200, 300], [13, 250, 290], [291, 300, 300], [14, 250, 310]]
+  [[61, 200, 300], [13, 250, 300 - 50 * mar], [291, 300, 300], [14, 250, 300 + 50 * mar]]
     .forEach(([id, x, y]) => point(id, x, y));
   const a = modelPitchDeg * Math.PI / 180;
   const cos = Math.cos(a), sin = Math.sin(a);
@@ -235,11 +238,55 @@ test('No-face and a long frame gap reset head pose calibration', () => {
 test('Drowsiness kind prioritizes prolonged eye closure over nod and yawn', () => {
   const result = evaluateDrowsiness({
     faceFound: true,
-    metrics: { ...normalMetrics, eyesClosedSec: 3, mar: 0.8, pitchDeg: -25 },
+    metrics: { ...normalMetrics, ear: 0.1, eyesClosedSec: 3, mar: 0.8, pitchDeg: -25 },
+    yawnDetected: true,
     settings: defaultSettings,
     headNodDetected: true,
   });
   assert.equal(result.alertKind, 'eyesClosed');
+});
+
+test('A normal open EAR below the default threshold is calibrated, then real closure still alerts', () => {
+  const tracker = new DrowsinessTracker();
+  for (let t = 0; t <= 2400; t += 100) {
+    const output = tracker.update(createFrame(t, 0, 'FACE_DETECTED', 0.22), defaultSettings);
+    assert.notEqual(output.result.alertKind, 'eyesClosed');
+    if (t >= 800) assert.notEqual(output.metrics.eyesOpenSec, null);
+  }
+  let output;
+  for (let t = 2500; t <= 4500; t += 100) {
+    output = tracker.update(createFrame(t, 0, 'FACE_DETECTED', 0.08), defaultSettings);
+  }
+  assert.equal(output.result.alertKind, 'eyesClosed');
+  output = tracker.update(createFrame(4600, 0, 'FACE_DETECTED', 0.22), defaultSettings);
+  assert.equal(output.metrics.eyesClosedSec, null);
+});
+
+test('The tracker honors a manually configured EAR threshold', () => {
+  const tracker = new DrowsinessTracker();
+  const settings = { ...defaultSettings, earThreshold: 0.26 };
+  let output;
+  for (let t = 0; t <= 2000; t += 100) {
+    output = tracker.update(createFrame(t, 0, 'FACE_DETECTED', 0.22), settings);
+  }
+  assert.equal(output.result.alertKind, 'eyesClosed');
+});
+
+test('Sustained yawning with low EAR counts as yawning without advancing the eye timer', () => {
+  const tracker = new DrowsinessTracker();
+  calibrate(tracker);
+  let output;
+  for (let t = 900; t <= 3200; t += 100) {
+    output = tracker.update(createFrame(t, 0, 'FACE_DETECTED', 0.1, 0.8), defaultSettings);
+    if (t < 1400) assert.equal(output.result.alertKind, undefined);
+    else {
+      assert.equal(output.result.alertKind, 'yawn');
+      assert.equal(output.metrics.eyesClosedSec, null);
+    }
+  }
+  output = tracker.update(createFrame(3300, 0, 'FACE_DETECTED', 0.1), defaultSettings);
+  assert.equal(output.metrics.eyesClosedSec, 0);
+  assert.equal(output.result.alertKind, undefined);
 });
 
 console.log('\nAll TV4 + pitch tests passed.');

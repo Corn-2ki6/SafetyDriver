@@ -19,6 +19,7 @@ export function pitchFromMatrix(matrix: unknown): number | null {
   if (m[3].some((v, i) => Math.abs(v - (i === 3 ? 1 : 0)) > 1e-6)) return null;
   const scales = [0, 1, 2].map(j => Math.hypot(m[0][j], m[1][j], m[2][j]));
   if (Math.min(...scales) < 1e-8 || Math.max(...scales) / Math.min(...scales) > 1.001) return null;
+  // Bỏ hệ số tỉ lệ để lấy ma trận quay.
   const r = m.slice(0, 3).map(row => row.slice(0, 3).map((v, j) => v / scales[j]));
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
     if (Math.abs(r.reduce((s, row) => s + row[i] * row[j], 0) - (i === j ? 1 : 0)) > 1e-3) return null;
@@ -39,6 +40,7 @@ export function extractFeatures(points: unknown, width: number, height: number, 
   if (!Array.isArray(points) || points.length !== 478 || !Array.from(points).every(
     p => p !== null && typeof p === 'object' && [p.x, p.y, p.z].every(finite),
   )) { out.issues.push('INVALID_LANDMARKS'); return out; }
+  // Đổi tọa độ chuẩn hóa sang pixel trước khi đo khoảng cách.
   const group = (indices: readonly number[]): number[][] | null => {
     const selected = indices.map(i => points[i]);
     if (selected.some(p => p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1)) return null;
@@ -48,6 +50,7 @@ export function extractFeatures(points: unknown, width: number, height: number, 
   for (const [name, indices] of [['earLeft', REGION_INDICES.leftEye], ['earRight', REGION_INDICES.rightEye]] as const) {
     const p = group(indices);
     if (p) {
+      // EAR là độ mở trung bình giữa hai mí chia cho chiều rộng mắt.
       const denominator = 2 * dist(p[0], p[3]);
       if (denominator > 1e-6) {
         const value = (dist(p[1], p[5]) + dist(p[2], p[4])) / denominator;
@@ -59,6 +62,7 @@ export function extractFeatures(points: unknown, width: number, height: number, 
   if (out.earLeft !== null && out.earRight !== null) out.ear = (out.earLeft + out.earRight) / 2;
   const mouth = group(REGION_INDICES.mouth);
   if (mouth) {
+    // MAR là khoảng cách giữa hai môi chia cho chiều rộng miệng.
     const denominator = dist(mouth[0], mouth[2]);
     if (denominator > 1e-6) {
       const value = dist(mouth[1], mouth[3]) / denominator;

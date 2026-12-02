@@ -33,6 +33,7 @@ def read_samples(source, label, start_ms, end_ms=None):
                 continue
             if ear < 0 or mar < 0:
                 continue
+            # Giây đầu dùng để lấy góc đầu tham chiếu cho clip.
             if timestamp < 1000:
                 neutral_samples.append(pitch)
                 continue
@@ -40,6 +41,7 @@ def read_samples(source, label, start_ms, end_ms=None):
                 continue
             if not neutral_samples:
                 raise ValueError("No valid neutral pose in the first second of the clip.")
+            # Chỉ lấy tối đa một mẫu mỗi 250 ms để giảm số khung gần nhau.
             if sampled_at is None or timestamp - sampled_at >= 250:
                 sampled_at = timestamp
                 yield ear, mar, abs(pitch - sum(neutral_samples) / len(neutral_samples)), label

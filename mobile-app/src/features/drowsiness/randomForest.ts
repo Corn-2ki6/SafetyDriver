@@ -25,6 +25,7 @@ export type RandomForestPrediction = {
 export function predictDriverState(ear: number | null, mar: number | null, pitchDev: number | null) {
   if (ear === null || mar === null || pitchDev === null) return null;
   const trainedModel: RandomForestModel = require('./randomForestModel.generated.json');
+  // Thứ tự đặc trưng phải khớp với model đã xuất từ Python.
   return predictRandomForest(trainedModel, [ear, mar, pitchDev]);
 }
 
@@ -37,6 +38,7 @@ export function predictRandomForest(
     return null;
   }
 
+  // Mỗi cây đóng góp xác suất của nút lá cho từng nhãn.
   const votes = model.classes.map(() => 0);
   for (const tree of model.trees) {
     if (tree.nodes.length === 0) {
@@ -65,6 +67,7 @@ export function predictRandomForest(
       if (node.feature >= features.length) {
         throw new Error('Random Forest model refers to an unknown feature.');
       }
+      // Dùng độ chính xác float32 giống scikit-learn khi rẽ nhánh.
       nodeIndex = Math.fround(features[node.feature]) <= node.threshold ? node.left : node.right;
       if (steps === tree.nodes.length - 1) {
         throw new Error('Random Forest tree contains a cycle or has no leaf.');

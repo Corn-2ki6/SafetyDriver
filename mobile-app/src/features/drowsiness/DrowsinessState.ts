@@ -1,5 +1,6 @@
 
 import type { AlertKind, Metrics, Settings } from '../../types';
+import { defaultSettings } from '../../types/index.ts';
 import type { FaceLandmarks } from '../vision/index.ts';
 import { extractFeatures } from '../vision/features.ts';
 
@@ -15,6 +16,7 @@ export type DrowsinessInput = {
     settings: Settings;
     /** True only after a calibrated downward pitch persists long enough. */
     headNodDetected?: boolean;
+    yawnDetected?: boolean;
 };
 
 export type DrowsinessResult = {
@@ -83,8 +85,8 @@ export function evaluateDrowsiness(
     ) {
         hasValidMeasurement = true;
 
-        if (mar >= settings.marThreshold) {
-            reasons.push('MAR cao: có dấu hiệu ngáp');
+        if (input.yawnDetected === true && mar >= settings.marThreshold) {
+            reasons.push('Miệng mở rộng liên tục: có dấu hiệu ngáp');
         }
     }
 
@@ -96,7 +98,7 @@ export function evaluateDrowsiness(
     ) {
         hasValidMeasurement = true;
 
-        if (eyesClosedSec >= settings.eyesClosedSec) {
+        if (eyeClosurePending && eyesClosedSec >= settings.eyesClosedSec) {
             prolongedClosure = true;
             reasons.push('Thời gian nhắm mắt đạt ngưỡng');
         }
@@ -141,6 +143,10 @@ export type DrowsinessFrameResult = {
 
 const MAX_CONTIGUOUS_FRAME_GAP_MS = 500;
 const FPS_WINDOW_MS = 1000;
+const YAWN_DURATION_MS = 500;
+const EAR_CALIBRATION_MS = 800;
+const MIN_CALIBRATION_EAR = 0.15;
+const OPEN_EAR_RATIO = 0.75;
 // Provisional head-nod rules: measure movement relative to a neutral
 // baseline, not absolute model pitch. Verify the sign on a real Android phone.
 const NEUTRAL_CALIBRATION_MS = 800;
@@ -164,6 +170,10 @@ export class DrowsinessTracker {
     private analysisTimestamps: number[] = [];
     private closedSinceMs: number | null = null;
     private openSinceMs: number | null = null;
+    private yawnSinceMs: number | null = null;
+    private earCalibrationSinceMs: number | null = null;
+    private earSamples: number[] = [];
+    private openEarBaseline: number | null = null;
     private noFaceSinceMs: number | null = null;
     private neutralSinceMs: number | null = null;
     private neutralPitchSum = 0;
@@ -190,6 +200,7 @@ export class DrowsinessTracker {
             this.analysisTimestamps = [];
         }
         this.previousTimestampMs = timestampMs;
+        // Đo FPS phân tích từ các khung đã xử lý trong giây gần nhất.
         const timestamps = this.analysisTimestamps;
         timestamps.push(timestampMs);
         while (timestamps[0] < timestampMs - FPS_WINDOW_MS) timestamps.shift();
@@ -199,6 +210,8 @@ export class DrowsinessTracker {
         if (frame.status === 'NO_FACE') {
             this.closedSinceMs = null;
             this.openSinceMs = null;
+            this.yawnSinceMs = null;
+            this.resetEarCalibration();
             this.resetHeadPose();
             this.noFaceSinceMs ??= timestampMs;
             const metrics = { ...emptyMetrics((timestampMs - this.noFaceSinceMs) / 1000), fps };
@@ -213,6 +226,8 @@ export class DrowsinessTracker {
         if (frame.status !== 'FACE_DETECTED') {
             this.closedSinceMs = null;
             this.openSinceMs = null;
+            this.yawnSinceMs = null;
+            this.resetEarCalibration();
             this.resetHeadPose();
             return this.unknownResult(fps);
         }
@@ -252,15 +267,27 @@ export class DrowsinessTracker {
         let eyesClosedSec: number | null = null;
         let eyesOpenSec: number | null = null;
 
-        if (ear !== null && Number.isFinite(settings.earThreshold) && settings.earThreshold > 0) {
-            if (ear < settings.earThreshold) {
+        // Chỉ xác nhận ngáp khi MAR cao liên tục qua nhiều khung.
+        const mouthWide = mar !== null && Number.isFinite(settings.marThreshold)
+            && settings.marThreshold > 0 && mar >= settings.marThreshold;
+        this.yawnSinceMs = mouthWide ? this.yawnSinceMs ?? timestampMs : null;
+        const yawnDetected = this.yawnSinceMs !== null
+            && timestampMs - this.yawnSinceMs >= YAWN_DURATION_MS;
+
+        const earThreshold = this.getEarThreshold(ear, mouthWide, timestampMs, settings.earThreshold);
+        if (ear !== null && Number.isFinite(earThreshold) && earThreshold > 0) {
+            if (ear >= earThreshold) {
+                this.openSinceMs ??= timestampMs;
+                this.closedSinceMs = null;
+                eyesOpenSec = (timestampMs - this.openSinceMs) / 1000;
+            } else if (!yawnDetected) {
+                // Khi đã xác nhận ngáp, nhánh này được bỏ qua để tránh đếm mắt nheo.
                 this.closedSinceMs ??= timestampMs;
                 this.openSinceMs = null;
                 eyesClosedSec = (timestampMs - this.closedSinceMs) / 1000;
             } else {
-                this.openSinceMs ??= timestampMs;
                 this.closedSinceMs = null;
-                eyesOpenSec = (timestampMs - this.openSinceMs) / 1000;
+                this.openSinceMs = null;
             }
         } else {
             this.closedSinceMs = null;
@@ -281,7 +308,10 @@ export class DrowsinessTracker {
             pitchDev: pitchDeg === null || this.neutralPitchDeg === null
                 ? null
                 : Math.abs(pitchDeg - this.neutralPitchDeg),
-            result: evaluateDrowsiness({ faceFound: true, metrics, settings, headNodDetected }),
+            result: evaluateDrowsiness({
+                faceFound: true, metrics, settings: { ...settings, earThreshold },
+                headNodDetected, yawnDetected,
+            }),
         };
     }
 
@@ -294,8 +324,37 @@ export class DrowsinessTracker {
     private resetIntervals(): void {
         this.closedSinceMs = null;
         this.openSinceMs = null;
+        this.yawnSinceMs = null;
         this.noFaceSinceMs = null;
+        this.resetEarCalibration();
         this.resetHeadPose();
+    }
+
+    private getEarThreshold(ear: number | null, mouthWide: boolean, timestampMs: number, configured: number): number {
+        // Chỉ hiệu chỉnh theo mắt mở khi người dùng giữ mức EAR mặc định.
+        if (configured !== defaultSettings.earThreshold) return configured;
+        if (this.openEarBaseline === null && ear !== null && ear >= MIN_CALIBRATION_EAR && !mouthWide) {
+            this.earCalibrationSinceMs ??= timestampMs;
+            this.earSamples.push(ear);
+            if (timestampMs - this.earCalibrationSinceMs >= EAR_CALIBRATION_MS && this.earSamples.length >= 4) {
+                // Trung vị giảm ảnh hưởng của một vài khung chớp mắt.
+                this.earSamples.sort((a, b) => a - b);
+                const upper = Math.floor(this.earSamples.length / 2);
+                const lower = Math.floor((this.earSamples.length - 1) / 2);
+                this.openEarBaseline = (this.earSamples[lower] + this.earSamples[upper]) / 2;
+                this.earSamples = [];
+                this.closedSinceMs = null;
+                this.openSinceMs = null;
+            }
+        }
+        return this.openEarBaseline === null ? configured
+            : Math.min(configured, Math.max(MIN_CALIBRATION_EAR, this.openEarBaseline * OPEN_EAR_RATIO));
+    }
+
+    private resetEarCalibration(): void {
+        this.earCalibrationSinceMs = null;
+        this.earSamples = [];
+        this.openEarBaseline = null;
     }
 
     private resetHeadPose(): void {

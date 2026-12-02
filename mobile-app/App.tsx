@@ -96,6 +96,7 @@ export default function App() {
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
+  // Giữ bộ đếm và thời gian chờ cảnh báo qua các lần render.
   const alertSys = useMemo(() => new AlertSys(), []);
   const drowsinessTracker = useMemo(() => new DrowsinessTracker(), []);
   const errorAt = useMemo(() => new Date(), [state]);
@@ -186,6 +187,7 @@ export default function App() {
       return;
     }
 
+    // Lưu sự kiện khi loại cảnh báo đã qua thời gian chờ chống lặp.
     const event = alertSys.trigger({
       kind: alertInfo.kind,
       detail: alertInfo.detail,
@@ -304,6 +306,7 @@ export default function App() {
 
   const onCameraFrame = useCallback(
     (nativeFrame: CameraFrameEvent) => {
+      // Kiểm tra dữ liệu từ camera native trước khi đưa vào bộ nhận diện.
       const frame = parseVisionFrame(nativeFrame);
       if (!frame) {
         onCameraError(
@@ -316,6 +319,7 @@ export default function App() {
         frame,
         settings,
       );
+      // Dự đoán AI dùng để hiển thị. Luật giám sát quyết định cảnh báo.
       const prediction = predictDriverState(nextMetrics.ear, nextMetrics.mar, pitchDev);
       setModelPrediction(
         prediction ? `${prediction.label} · ${Math.round(prediction.confidence * 100)}%` : null,

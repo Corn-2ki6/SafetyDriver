@@ -61,6 +61,7 @@ def load_training_data(path: Path, *, supplemental: bool = False) -> tuple[np.nd
     if (frame[FEATURE_NAMES] < 0).any().any():
         raise ValueError("EAR, MAR, and pitch deviation must be nonnegative.")
 
+    # Bỏ các bộ đặc trưng giống nhau nhưng mang nhãn mâu thuẫn.
     conflicts = frame.groupby(FEATURE_NAMES)["label"].transform("nunique").gt(1)
     rejected = int(conflicts.sum())
     clean = frame.loc[~conflicts].drop_duplicates(subset=FEATURE_NAMES)
@@ -102,6 +103,7 @@ def export_tree(estimator) -> dict:
 
 
 def export_app_model(model: RandomForestClassifier, path: Path) -> None:
+    # Xuất cấu trúc cây để app suy luận trực tiếp từ JSON.
     bundle = {
         "version": 1,
         "features": FEATURE_NAMES,
@@ -122,6 +124,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         features, labels = load_training_data(DATA_PATH)
+        # Chia tập kiểm thử trước khi đưa các clip bổ sung vào tập train.
         x_train, x_test, y_train, y_test = train_test_split(
             features, labels, test_size=0.2, stratify=labels, random_state=RANDOM_STATE,
         )
