@@ -59,6 +59,9 @@ export function SettingsScreen({ settings, onChange }: { settings: Settings; onC
       <Card style={{ gap: 16 }}>
         <Text style={type.headline}>Ngưỡng phát hiện</Text>
         {THRESHOLDS.map(slider)}
+        <Text style={type.caption}>
+          Ở EAR 0,25, app tự lấy mốc mắt mở. Hãy nhìn thẳng và mở mắt tự nhiên khi bắt đầu giám sát.
+        </Text>
       </Card>
       <Card style={{ gap: 16 }}>
         <Text style={type.headline}>Hình thức cảnh báo</Text>

@@ -12,6 +12,7 @@ type Props = {
   starting: boolean;
   elapsedSec: number;
   metrics: Metrics;
+  modelPrediction: string | null;
   settings: Settings;
   onStop: () => void;
   onPreviewPress?: () => void;
@@ -26,6 +27,7 @@ export function MonitorScreen({
   starting,
   elapsedSec,
   metrics,
+  modelPrediction,
   settings,
   onStop,
   onPreviewPress,
@@ -34,8 +36,8 @@ export function MonitorScreen({
   onCameraFrame,
 }: Props) {
   const { ear, mar, pitchDeg, eyesClosedSec, noFaceSec } = metrics;
-  const eyesOpen = ear != null && ear >= settings.earThreshold;
-  const yawning = mar != null && mar >= settings.marThreshold;
+  const eyesOpen = metrics.eyesOpenSec != null;
+  const mouthWide = mar != null && mar >= settings.marThreshold;
 
   return (
     <Screen>
@@ -110,21 +112,23 @@ export function MonitorScreen({
               icon={Eye}
               label="EAR · Mắt"
               value={num(ear, 2)}
-              caption={ear == null ? 'Không có dữ liệu' : eyesOpen ? 'Mắt mở' : 'Mắt nhắm'}
-              bar={{ value: (ear ?? 0) / 0.4, color: eyesOpen ? colors.success : colors.danger }}
+              caption={ear == null ? 'Không có dữ liệu' : eyesOpen ? 'Mắt mở'
+                : eyesClosedSec != null ? 'EAR dưới ngưỡng' : 'Tạm dừng đếm'}
+              bar={{ value: (ear ?? 0) / 0.4, color: eyesOpen ? colors.success
+                : eyesClosedSec != null ? colors.warning : colors.muted }}
             />
             <MetricCard
               icon={Smile}
               label="MAR · Miệng"
               value={num(mar, 2)}
-              caption={mar == null ? 'Không có dữ liệu' : yawning ? 'Đang ngáp' : 'Bình thường'}
-              bar={{ value: mar ?? 0, color: yawning ? colors.warning : colors.success }}
+              caption={mar == null ? 'Không có dữ liệu' : mouthWide ? 'Miệng mở rộng' : 'Bình thường'}
+              bar={{ value: mar ?? 0, color: mouthWide ? colors.warning : colors.success }}
             />
             <MetricCard
               icon={User}
               label="Tư thế đầu"
               value={num(pitchDeg, 0, '°')}
-              caption={pitchDeg == null ? 'Không có dữ liệu' : 'Góc pitch (chưa hiệu chuẩn)'}
+              caption={pitchDeg == null ? 'Không có dữ liệu' : undefined}
               bar={{ value: Math.abs(pitchDeg ?? 0) / 45, color: colors.success }}
             />
           </View>
@@ -172,6 +176,9 @@ export function MonitorScreen({
         </>
       )}
 
+      {Platform.OS === 'android' && (
+        <Text style={type.caption}>AI thử nghiệm: {modelPrediction ?? 'Chờ dữ liệu khuôn mặt và hiệu chỉnh góc đầu'}</Text>
+      )}
       <Button label="Dừng giám sát" icon={Square} fillIcon variant="danger" onPress={onStop} />
     </Screen>
   );

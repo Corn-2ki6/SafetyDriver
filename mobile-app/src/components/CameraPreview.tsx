@@ -46,6 +46,7 @@ export function CameraPreview({
   useEffect(() => {
     if (!cameraActive) return;
 
+    // Android dùng preview native. Trình duyệt mở luồng webcam riêng.
     if (Platform.OS === 'android') {
       if (!isSafetyDriverCameraAvailable) {
         onCameraError?.('Native camera module chưa có trong bản cài. Hãy tạo lại development build Android.');
@@ -131,6 +132,7 @@ export function CameraPreview({
         video.srcObject = null;
         video.remove();
       }
+      // Dừng các track để giải phóng webcam khi rời preview.
       stream?.getTracks().forEach((track) => track.stop());
     };
   }, [cameraActive, onCameraError, onCameraReady]);
@@ -174,7 +176,7 @@ export function CameraPreview({
             dot={cameraActive ? colors.success : colors.warning}
             style={styles.topLeft}
           />
-          <Chip label={fps == null ? '— FPS' : `${Math.round(fps)} FPS`} style={styles.topRight} />
+          <Chip label={`Phân tích · ${fps == null ? '—' : Math.round(fps)} FPS`} style={styles.topRight} />
         </>
       ) : null}
       {children}

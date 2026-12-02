@@ -22,6 +22,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { AlertSys } from './src/features/alerts/AlertSys';
 import { startAlertTone, stopAlertTone } from './src/features/alerts/AlertAudio';
 import { DrowsinessTracker } from './src/features/drowsiness/DrowsinessState';
+import { predictDriverState } from './src/features/drowsiness/randomForest';
 import { parseVisionFrame } from './src/features/vision';
 import type { CameraFrameEvent } from './modules/safetydriver-camera/src';
 
@@ -84,6 +85,7 @@ export default function App() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMessage, setErrorMessage] = useState('Không thể khởi động camera.');
   const [metrics, setMetrics] = useState<Metrics>(EMPTY_METRICS);
+  const [modelPrediction, setModelPrediction] = useState<string | null>(null);
   const [faceFound, setFaceFound] = useState<boolean | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
@@ -94,6 +96,7 @@ export default function App() {
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
+  // Giữ bộ đếm và thời gian chờ cảnh báo qua các lần render.
   const alertSys = useMemo(() => new AlertSys(), []);
   const drowsinessTracker = useMemo(() => new DrowsinessTracker(), []);
   const errorAt = useMemo(() => new Date(), [state]);
@@ -184,6 +187,7 @@ export default function App() {
       return;
     }
 
+    // Lưu sự kiện khi loại cảnh báo đã qua thời gian chờ chống lặp.
     const event = alertSys.trigger({
       kind: alertInfo.kind,
       detail: alertInfo.detail,
@@ -248,6 +252,7 @@ export default function App() {
     drowsinessTracker.reset();
     alertSys.resetCooldowns();
     setMetrics(EMPTY_METRICS);
+    setModelPrediction(null);
     setFaceFound(null);
     setAlertInfo(null);
     setErrorMessage('');
@@ -282,6 +287,7 @@ export default function App() {
     drowsinessTracker.reset();
     setElapsedSec(0);
     setMetrics(EMPTY_METRICS);
+    setModelPrediction(null);
     setFaceFound(null);
     setAlertInfo(null);
     setState('idle');
@@ -300,6 +306,7 @@ export default function App() {
 
   const onCameraFrame = useCallback(
     (nativeFrame: CameraFrameEvent) => {
+      // Kiểm tra dữ liệu từ camera native trước khi đưa vào bộ nhận diện.
       const frame = parseVisionFrame(nativeFrame);
       if (!frame) {
         onCameraError(
@@ -308,9 +315,14 @@ export default function App() {
         return;
       }
 
-      const { metrics: nextMetrics, result } = drowsinessTracker.update(
+      const { metrics: nextMetrics, result, pitchDev } = drowsinessTracker.update(
         frame,
         settings,
+      );
+      // Dự đoán AI dùng để hiển thị. Luật giám sát quyết định cảnh báo.
+      const prediction = predictDriverState(nextMetrics.ear, nextMetrics.mar, pitchDev);
+      setModelPrediction(
+        prediction ? `${prediction.label} · ${Math.round(prediction.confidence * 100)}%` : null,
       );
       setMetrics(nextMetrics);
       setFaceFound(
@@ -378,6 +390,7 @@ export default function App() {
         {alerting ? (
           <AlertScreen
             metrics={metrics}
+            modelPrediction={modelPrediction}
             settings={settings}
             alertDetail={alertInfo?.detail ?? 'Dấu hiệu cần chú ý được phát hiện.'}
             audioPlaying={audioPlaying}
@@ -404,6 +417,7 @@ export default function App() {
           />
         ) : (
           <MonitorScreen
+            modelPrediction={modelPrediction}
             faceFound={state === 'starting' ? null : faceFound}
             starting={state === 'starting'}
             elapsedSec={elapsedSec}

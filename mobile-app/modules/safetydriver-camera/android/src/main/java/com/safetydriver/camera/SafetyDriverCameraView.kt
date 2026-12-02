@@ -32,6 +32,9 @@ class SafetyDriverCameraView(
   context: Context,
   appContext: AppContext,
 ) : ExpoView(context, appContext) {
+  // PreviewView must lay out the native surface it creates after CameraX binds.
+  override val shouldUseAndroidLayout = true
+
   private val mainHandler = Handler(Looper.getMainLooper())
   private val cameraExecutor = Executors.newSingleThreadExecutor()
   private val modelExecutor = Executors.newSingleThreadExecutor()
@@ -99,6 +102,7 @@ class SafetyDriverCameraView(
   private fun startCamera() {
     if (started || !active) return
     started = true
+    // Mã phiên giúp bỏ kết quả đến muộn sau khi camera đã dừng.
     val sessionGeneration = ++generation
     val processingFrame = AtomicBoolean(false)
     val activity = appContext.currentActivity
@@ -200,6 +204,7 @@ class SafetyDriverCameraView(
     sessionGeneration: Int,
     processingFrame: AtomicBoolean,
   ) {
+    // Chỉ phân tích một khung tại một thời điểm để tránh ùn khung hình.
     if (!active || sessionGeneration != generation || !processingFrame.compareAndSet(false, true)) {
       image.close()
       return
@@ -220,6 +225,7 @@ class SafetyDriverCameraView(
 
     val timestampMs = maxOf(SystemClock.uptimeMillis(), lastTimestampMs + 1)
     lastTimestampMs = timestampMs
+    // Giữ bitmap đến khi MediaPipe trả kết quả bất đồng bộ.
     pendingBitmaps[timestampMs] = bitmap
     inferenceStartTimes[timestampMs] = SystemClock.uptimeMillis()
     frameRotations[timestampMs] = rotationDegrees

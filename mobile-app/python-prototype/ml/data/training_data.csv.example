@@ -1,4 +1,5 @@
-ear,mar,eyesClosedSec,yawnSec,label
-0.29,0.12,0.0,0.0,awake
-0.12,0.14,2.1,0.0,drowsy
-0.25,0.68,0.0,0.6,drowsy
+ear,mar,pitch_dev,label
+0.29,0.12,1.2,AWAKE
+0.12,0.14,2.3,EYE_CLOSED
+0.27,0.61,3.5,YAWNING
+0.24,0.18,24.0,HEAD_DROP

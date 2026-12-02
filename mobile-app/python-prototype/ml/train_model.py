@@ -1,5 +1,6 @@
 """Train, evaluate, and export a Random Forest for the SafetyDriver app."""
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -18,13 +19,12 @@ from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "training_data.csv"
 OUTPUT_DIR = Path(__file__).resolve().parent / "models"
-APP_MODEL_PATH = OUTPUT_DIR / "drowsiness_classifier.generated.json"
-FEATURE_NAMES = ["ear", "mar", "eyesClosedSec", "yawnSec"]
-CLASS_NAMES = ["awake", "drowsy"]
+FEATURE_NAMES = ["ear", "mar", "pitch_dev"]
+CLASS_NAMES = ["AWAKE", "EYE_CLOSED", "YAWNING", "HEAD_DROP"]
 RANDOM_STATE = 42
 
 
-def load_training_data(path: Path) -> tuple[np.ndarray, np.ndarray]:
+def load_training_data(path: Path, *, supplemental: bool = False) -> tuple[np.ndarray, np.ndarray]:
     if not path.is_file():
         raise FileNotFoundError(
             f"Training data not found: {path}\n"
@@ -40,11 +40,11 @@ def load_training_data(path: Path) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError("Training CSV contains no labeled rows.")
 
     frame = frame[required].copy()
-    frame["label"] = frame["label"].astype("string").str.strip().str.lower()
+    frame["label"] = frame["label"].astype("string").str.strip().str.upper()
     invalid_labels = sorted(set(frame["label"].dropna()) - set(CLASS_NAMES))
     if invalid_labels:
         raise ValueError(
-            f"Unsupported labels: {', '.join(invalid_labels)}; use only awake or drowsy."
+            f"Unsupported labels: {', '.join(invalid_labels)}; use {', '.join(CLASS_NAMES)}."
         )
     if frame["label"].isna().any():
         raise ValueError("Training CSV contains rows without a label.")
@@ -54,23 +54,23 @@ def load_training_data(path: Path) -> tuple[np.ndarray, np.ndarray]:
     if frame[FEATURE_NAMES].isna().any().any():
         raise ValueError(
             "Features must be numeric and present on every row; remove incomplete rows "
-            "before training (empty yawnSec/eyesClosedSec values are not accepted)."
+            "before training."
         )
     if not np.isfinite(frame[FEATURE_NAMES].to_numpy(dtype=float)).all():
         raise ValueError("Training CSV contains non-finite feature values.")
     if (frame[FEATURE_NAMES] < 0).any().any():
-        raise ValueError("EAR, MAR, and duration features must be nonnegative.")
+        raise ValueError("EAR, MAR, and pitch deviation must be nonnegative.")
 
-    counts = frame["label"].value_counts()
-    missing_classes = [label for label in CLASS_NAMES if label not in counts]
-    if missing_classes:
-        raise ValueError(f"Training requires both classes: {', '.join(CLASS_NAMES)}.")
-    if (counts < 7).any():
-        raise ValueError("Need at least 7 manually labeled examples for each class.")
-
-    labels = frame["label"].map({label: i for i, label in enumerate(CLASS_NAMES)})
-    return frame[FEATURE_NAMES].to_numpy(dtype=float), labels.to_numpy(dtype=int)
-
+    # Bỏ các bộ đặc trưng giống nhau nhưng mang nhãn mâu thuẫn.
+    conflicts = frame.groupby(FEATURE_NAMES)["label"].transform("nunique").gt(1)
+    rejected = int(conflicts.sum())
+    clean = frame.loc[~conflicts].drop_duplicates(subset=FEATURE_NAMES)
+    print(f"Excluded {rejected} conflicting rows and {len(frame) - rejected - len(clean)} duplicate rows.")
+    counts = clean["label"].value_counts().reindex(CLASS_NAMES, fill_value=0)
+    if not supplemental and (counts < 5).any():
+        raise ValueError("Need at least five distinct, consistently labeled rows per class.")
+    labels = clean["label"].map({label: i for i, label in enumerate(CLASS_NAMES)})
+    return clean[FEATURE_NAMES].to_numpy(dtype=float), labels.to_numpy(dtype=int)
 
 def create_model() -> RandomForestClassifier:
     return RandomForestClassifier(
@@ -102,74 +102,104 @@ def export_tree(estimator) -> dict:
     return {"nodes": nodes}
 
 
-def export_app_model(model: RandomForestClassifier) -> None:
+def export_app_model(model: RandomForestClassifier, path: Path) -> None:
+    # Xuất cấu trúc cây để app suy luận trực tiếp từ JSON.
     bundle = {
         "version": 1,
         "features": FEATURE_NAMES,
         "classes": CLASS_NAMES,
         "trees": [export_tree(tree) for tree in model.estimators_],
     }
-    APP_MODEL_PATH.write_text(
+    path.write_text(
         json.dumps(bundle, separators=(",", ":"), allow_nan=False) + "\n",
         encoding="utf-8",
     )
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extra-train", type=Path, action="append", default=[],
+                        help="Supplemental CSV used only for training; repeat for each file")
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
+    args = parser.parse_args()
     try:
         features, labels = load_training_data(DATA_PATH)
+        # Chia tập kiểm thử trước khi đưa các clip bổ sung vào tập train.
         x_train, x_test, y_train, y_test = train_test_split(
-            features,
-            labels,
-            test_size=0.2,
-            random_state=RANDOM_STATE,
-            stratify=labels,
+            features, labels, test_size=0.2, stratify=labels, random_state=RANDOM_STATE,
         )
-
+        cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=RANDOM_STATE)
         model = create_model()
         model.fit(x_train, y_train)
+        if args.extra_train:
+            print(f"Baseline holdout accuracy: {model.score(x_test, y_test):.4f}")
+            # Compare float32 values because that is the precision the forest uses.
+            base_vectors = {tuple(row) for row in features.astype(np.float32)}
+            extras = {}
+            conflicts = set()
+            for path in args.extra_train:
+                extra_x, extra_y = load_training_data(path, supplemental=True)
+                for row, label in zip(extra_x.astype(np.float32), extra_y):
+                    key = tuple(row)
+                    if key in base_vectors:
+                        continue
+                    if key in extras and extras[key] != label:
+                        conflicts.add(key)
+                    extras[key] = label
+            for key in conflicts:
+                del extras[key]
+            if not extras:
+                raise ValueError("No distinct supplemental samples remain.")
+            model = create_model()
+            model.fit(
+                np.concatenate((x_train, np.asarray(list(extras)))),
+                np.concatenate((y_train, np.asarray(list(extras.values())))),
+            )
+            print(f"Added {len(extras)} supplemental samples to training only.")
+            print(f"Updated holdout accuracy: {model.score(x_test, y_test):.4f}")
         predictions = model.predict(x_test)
-        print("Test set classification report (20% held out):")
+        print(f"Row holdout: {len(y_test)} samples. Participant independence is unknown.")
+        print("Test set classification report:")
         print(
             classification_report(
                 y_test,
                 predictions,
-                labels=[0, 1],
+                labels=list(range(len(CLASS_NAMES))),
                 target_names=CLASS_NAMES,
                 zero_division=0,
             )
         )
 
-        cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-        scores = cross_val_score(create_model(), x_train, y_train, cv=cv, scoring="accuracy")
-        print(f"5-fold cross-validation accuracy: {scores.mean():.3f} ± {scores.std():.3f}")
+        scores = cross_val_score(create_model(), x_train, y_train, cv=cv, scoring="balanced_accuracy")
+        print(f"3-fold base-data balanced accuracy: {scores.mean():.3f} +/- {scores.std():.3f}")
 
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        matrix = confusion_matrix(y_test, predictions, labels=[0, 1])
+        output_dir = args.output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+        matrix = confusion_matrix(y_test, predictions, labels=list(range(len(CLASS_NAMES))))
         display = ConfusionMatrixDisplay(matrix, display_labels=CLASS_NAMES)
         display.plot(cmap="Blues", colorbar=False)
         plt.title("SafetyDriver Random Forest - Confusion Matrix")
         plt.tight_layout()
-        plt.savefig(OUTPUT_DIR / "confusion_matrix.png", dpi=150)
+        plt.savefig(output_dir / "confusion_matrix.png", dpi=150)
         plt.close()
 
-        model.fit(features, labels)
         order = np.argsort(model.feature_importances_)
         _, axis = plt.subplots(figsize=(7, 4))
         axis.barh(np.asarray(FEATURE_NAMES)[order], model.feature_importances_[order])
         axis.set_xlabel("Feature importance")
         axis.set_title("SafetyDriver Random Forest - Feature Importance")
         plt.tight_layout()
-        plt.savefig(OUTPUT_DIR / "feature_importance.png", dpi=150)
+        plt.savefig(output_dir / "feature_importance.png", dpi=150)
         plt.close()
 
         joblib.dump(
             {"model": model, "feature_names": FEATURE_NAMES, "classes": CLASS_NAMES},
-            OUTPUT_DIR / "drowsiness_classifier.pkl",
+            output_dir / "drowsiness_classifier.pkl",
         )
-        export_app_model(model)
-        print(f"Saved Python model and evaluation plots under {OUTPUT_DIR}")
-        print(f"Exported on-device model to {APP_MODEL_PATH}")
+        app_model_path = output_dir / "drowsiness_classifier.generated.json"
+        export_app_model(model, app_model_path)
+        print(f"Saved Python model and evaluation plots under {output_dir}")
+        print(f"Exported on-device model to {app_model_path}")
         return 0
     except (FileNotFoundError, ValueError, OSError, pd.errors.ParserError) as error:
         print(f"Training failed: {error}", file=sys.stderr)

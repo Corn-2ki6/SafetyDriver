@@ -58,6 +58,7 @@ export function extractRegions(points: unknown): ExtractedRegions {
   )) {
     return { status: 'INVALID_LANDMARKS', landmarks: [], regions: null };
   }
+  // Sao chép landmark trước khi nhóm theo vùng khuôn mặt.
   const landmarks: Landmark[] = points.map(p => ({ x: p.x, y: p.y, z: p.z }));
   const regions = Object.fromEntries(Object.entries(REGION_INDICES).map(
     ([name, indices]) => [name, indices.map(index => landmarks[index])],

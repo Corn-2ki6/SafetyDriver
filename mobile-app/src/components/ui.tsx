@@ -98,7 +98,7 @@ export function ProgressBar({ value, color }: { value: number; color: string }) 
   );
 }
 
-export function MetricCard({ icon: Icon, label, value, caption, bar }: { icon: LucideIcon; label: string; value: string; caption: string; bar?: { value: number; color: string } }) {
+export function MetricCard({ icon: Icon, label, value, caption, bar }: { icon: LucideIcon; label: string; value: string; caption?: string; bar?: { value: number; color: string } }) {
   return (
     <Card style={styles.metric}>
       <View style={styles.row}>
@@ -109,7 +109,7 @@ export function MetricCard({ icon: Icon, label, value, caption, bar }: { icon: L
       </View>
       <Text style={type.title}>{value}</Text>
       {bar ? <ProgressBar value={bar.value} color={bar.color} /> : null}
-      <Text style={type.caption}>{caption}</Text>
+      {caption ? <Text style={type.caption}>{caption}</Text> : null}
     </Card>
   );
 }

@@ -1,3 +1,5 @@
 __pycache__/
 data/training_data.csv
+data/*.jsonl
+data/samples/
 models/

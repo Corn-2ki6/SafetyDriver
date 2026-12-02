@@ -90,3 +90,12 @@ test('a long frame gap resets eye-closure continuity', () => {
   assert.equal(afterGap.metrics.eyesClosedSec, 0);
   assert.equal(afterGap.result.status, 'unknown');
 });
+
+test('analysis FPS averages uneven arrivals and counts frames without a face', () => {
+  const tracker = new DrowsinessTracker();
+  tracker.update(makeFrame(0, 0.02), defaultSettings);
+  tracker.update(makeFrame(70, 0.02), defaultSettings);
+  const noFace = { ...makeFrame(200, 0.02), ...extractRegions([]) };
+  assert.equal(tracker.update(noFace, defaultSettings).metrics.fps, 10);
+  assert.equal(tracker.update(makeFrame(800, 0.02), defaultSettings).metrics.fps, null);
+});
